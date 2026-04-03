@@ -40,6 +40,17 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# agents/claudemd
+# agents/AI related
 CLAUDE.md
 AGENTS.md
+.agents/
+.agent/
+_agents/
+_agent/
+.kilo/
+.cline/
+.cursor/
+.windsurfer/
+.prompts/
+ai_rules.md
+.ai_rules

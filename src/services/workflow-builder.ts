@@ -45,10 +45,10 @@ export interface HiresFixConfig {
 
 const DEFAULT_HIRES_CONFIG: HiresFixConfig = {
   enabled: true,
-  upscaleModel: '4x-UltraSharp.pth',
+  upscaleModel: '4x_foolhardy_Remacri.pth',
   upscaleBy: 1.5,
-  hiresSteps: 20,
-  hiresDenoise: 0.5,
+  hiresSteps: 23,
+  hiresDenoise: 0.35,
   hiresCfgScale: 5.5,
   hiresSampler: 'euler_ancestral',
   hiresScheduler: 'normal',

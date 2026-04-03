@@ -3,8 +3,10 @@ import { persist } from 'zustand/middleware';
 import { GenerationConfig } from '@/types/generation.types';
 import { HiresFixConfig, DEFAULT_HIRES_CONFIG } from '@/services/workflow-builder';
 
-// Keep negative prompt minimal - service adds quality/style tags automatically
-const DEFAULT_NEGATIVE = '';
+// Default prompts matching user's working workflow (QWEN_PIXMANIA.json)
+const DEFAULT_POSITIVE = `1girl, pixelart style, 16bit aesthetic, clean lines, wuxia armor, sharp edges, vibrant colors, full body character, A-pose, front view, solid green background, chroma key #00FF00, `;
+
+const DEFAULT_NEGATIVE = `blurry, realistic, 3d render, photograph, gradient background, watermark, text, signature, lowres, bad anatomy, deformed, extra limbs, nsfw`;
 
 interface GenerationState extends Omit<GenerationConfig, 'controlnetConfig' | 'referenceImage'> {
   isGenerating: boolean;
@@ -32,7 +34,7 @@ interface GenerationState extends Omit<GenerationConfig, 'controlnetConfig' | 'r
 }
 
 const DEFAULTS = {
-  positivePrompt: '',
+  positivePrompt: DEFAULT_POSITIVE,
   negativePrompt: DEFAULT_NEGATIVE,
   width: 1024,
   height: 1536,
@@ -67,7 +69,7 @@ export const useGenerationStore = create<GenerationState>()(
       setScheduler: (scheduler) => set({ scheduler }),
       setDenoise: (denoise) => set({ denoise }),
       setModel: (model) => set({ model }),
-      setBatchCount: (batchCount) => set({ batchCount: Math.min(10, Math.max(1, batchCount)) }),
+  setBatchCount: (batchCount) => set({ batchCount: Math.min(4, Math.max(1, batchCount)) }),
       setGenerationMode: (generationMode) => set({ generationMode }),
       setIsGenerating: (isGenerating) => set({ isGenerating }),
       setHiresFix: (config) => set((state) => ({

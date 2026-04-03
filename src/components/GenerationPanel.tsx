@@ -9,6 +9,15 @@ import { generateThumbnail } from "@/lib/image-processing";
 import { v4 as uuidv4 } from "uuid";
 import type { Asset } from "@/types/asset.types";
 
+// Batch generation result type
+interface BatchResult {
+  id: string;
+  blob: Blob;
+  url: string;
+  seed: number;
+  thumbnail: Blob | null;
+}
+
 export function GenerationPanel() {
   const {
     positivePrompt, negativePrompt, width, height, cfgScale, steps,
@@ -23,6 +32,8 @@ export function GenerationPanel() {
 
   const [progress, setProgress] = useState(0);
   const [connected, setConnected] = useState(false);
+  const [batchResults, setBatchResults] = useState<BatchResult[]>([]);
+  const [selectedBatchIndex, setSelectedBatchIndex] = useState<number>(-1);
 
   // Check ComfyUI connection on mount
   useEffect(() => {
@@ -46,6 +57,19 @@ export function GenerationPanel() {
     checkConnection();
   }, []);
 
+  const generateSingleImage = async (
+    config: typeof comfyuiDirectService extends { generateImage: (c: infer C, p?: (n: number) => void) => Promise<any> } ? C : any,
+    progressStart: number,
+    progressEnd: number,
+    onProgress: (p: number) => void
+  ) => {
+    const result = await comfyuiDirectService.generateImage(config, (p) => {
+      const mappedProgress = progressStart + (p / 100) * (progressEnd - progressStart);
+      onProgress(mappedProgress);
+    });
+    return result;
+  };
+
   const handleGenerate = async () => {
     if (!positivePrompt.trim()) {
       toast.error("Positive prompt cannot be empty");
@@ -54,9 +78,11 @@ export function GenerationPanel() {
 
     setIsGenerating(true);
     setProgress(5);
+    setBatchResults([]);
+    setSelectedBatchIndex(-1);
 
     const queueItemId = uuidv4();
-    const actualSeed = seed === -1 ? Math.floor(Math.random() * 2147483647) : seed;
+    const baseSeed = seed === -1 ? Math.floor(Math.random() * 2147483647) : seed;
 
     try {
       // Add to queue
@@ -69,7 +95,7 @@ export function GenerationPanel() {
           negativePrompt,
           width,
           height,
-          seed: actualSeed,
+          seed: baseSeed,
           steps,
           cfgScale,
           sampler,
@@ -93,96 +119,87 @@ export function GenerationPanel() {
         completedAt: null,
       });
 
-      setProgress(20);
+      const results: BatchResult[] = [];
+      const totalBatches = batchCount;
 
-      // Generate image via ComfyUI directly
-      const result = await comfyuiDirectService.generateImage({
-        prompt: positivePrompt,
-        negativePrompt,
-        width,
-        height,
-        steps,
-        cfgScale,
-        sampler,
-        scheduler,
-        seed: actualSeed,
-        denoise: hiresFix.enabled ? hiresFix.hiresDenoise : denoise,
-        model,
-        pixelArt,
-        batchCount,
-      }, (p) => setProgress(p));
+      // Generate each batch sequentially with different seeds
+      for (let i = 0; i < totalBatches; i++) {
+        const currentSeed = baseSeed + i * 1000; // Different seed for each batch
+        const progressStart = 10 + (i / totalBatches) * 70;
+        const progressEnd = 10 + ((i + 1) / totalBatches) * 70;
 
-      const { blob } = result;
+        toast.info(`Generating ${i + 1}/${totalBatches}...`, {
+          description: `Seed: ${currentSeed}`,
+        });
+
+        const result = await generateSingleImage(
+          {
+            prompt: positivePrompt,
+            negativePrompt,
+            width,
+            height,
+            steps,
+            cfgScale,
+            sampler,
+            scheduler,
+            seed: currentSeed,
+            denoise: 1.0, // Base KSampler always uses 1.0
+            model,
+            pixelArt,
+            batchCount: 1,
+            hiresFix: {
+              enabled: hiresFix.enabled,
+              upscaleModel: hiresFix.upscaleModel,
+              hiresSteps: hiresFix.hiresSteps,
+              hiresDenoise: hiresFix.hiresDenoise,
+              hiresCfgScale: hiresFix.hiresCfgScale,
+              hiresWidth: 1536,
+              hiresHeight: 2304,
+            },
+          },
+          progressStart,
+          progressEnd,
+          setProgress
+        );
+
+        // Generate thumbnail
+        const thumbnail = result.blob.size < 10 * 1024 * 1024
+          ? await generateThumbnail(result.blob)
+          : null;
+
+        results.push({
+          id: uuidv4(),
+          blob: result.blob,
+          url: URL.createObjectURL(result.blob),
+          seed: currentSeed,
+          thumbnail,
+        });
+      }
+
       setProgress(90);
 
-      // Create asset record
-      const assetId = uuidv4();
-      const dbAsset: Asset = {
-        id: assetId,
-        name: `Sprite_${Date.now()}`,
-        slug: `sprite-${Date.now()}`,
-        thumbnail: null,
-        image: blob,
-        imageWidth: result.width,
-        imageHeight: result.height,
-        fileSizeBytes: blob.size,
-        positivePrompt,
-        negativePrompt,
-        width,
-        height,
-        seed: actualSeed,
-        cfgScale,
-        steps,
-        sampler,
-        scheduler,
-        denoise: hiresFix.enabled ? hiresFix.hiresDenoise : denoise,
-        model,
-        vae: "default",
-        generationMode,
-        controlnetConfig: null,
-        referenceImage: null,
-        version: 1,
-        parentAssetId: null,
-        tags: [],
-        folder: "default",
-        isFavorite: false,
-        rating: 0,
-        comfyuiPromptId: "",
-        comfyuiOutputFilename: "",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        metadata: {},
-      };
-
-      // Generate thumbnail
-      const thumbnail = blob.size < 10 * 1024 * 1024 
-        ? await generateThumbnail(blob) 
-        : null;
-
-      // Update asset with thumbnail
-      dbAsset.thumbnail = thumbnail;
-
-      // Save to IndexedDB
-      await saveAsset(dbAsset);
-
-      // Update UI
-      setPreviewImage(URL.createObjectURL(blob));
-      setSelectedAssetId(assetId);
-
-      // Reload sprites gallery (trigger loadSprites event)
-      window.dispatchEvent(new CustomEvent('spritesUpdated'));
+      // Dispatch batch results to page.tsx via custom event
+      window.dispatchEvent(new CustomEvent('batchComplete', {
+        detail: results.map(r => ({
+          id: r.id,
+          blob: r.blob,
+          url: r.url,
+          seed: r.seed,
+          thumbnail: r.thumbnail,
+        })),
+      }));
 
       // Update queue item
       updateItem(queueItemId, {
         status: "completed",
         progress: 100,
-        resultAssetId: assetId,
+        resultAssetId: null, // Not saved yet - user needs to pick
         completedAt: new Date().toISOString(),
       });
 
       setProgress(100);
-      toast.success("Generation complete!", {
-        description: `Saved as ${dbAsset.name}`,
+      toast.success(`Generated ${results.length} variations!`, {
+        description: "Pick the best one and click Save to DB",
       });
     } catch (error) {
       console.error("Generation failed:", error);
@@ -200,6 +217,7 @@ export function GenerationPanel() {
     }
   };
 
+
   return (
     <aside className="w-80 flex flex-col bg-[#0A0A0F] border-l border-[#1a1a2e] overflow-y-auto shrink-0">
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#1a1a2e]">
@@ -213,13 +231,27 @@ export function GenerationPanel() {
       <div className="flex-1 p-4 space-y-4">
         {/* Positive Prompt */}
         <div className="space-y-2">
-          <label className="text-xs text-[#8888A0] font-medium">Positive Prompt</label>
+          <div className="flex items-center justify-between">
+            <label className="text-xs text-[#8888A0] font-medium">Positive Prompt</label>
+            <button
+              onClick={() => {
+                const { resetToDefaults } = useGenerationStore.getState();
+                const defaults = useGenerationStore.getState();
+                setPositivePrompt(defaults.positivePrompt);
+              }}
+              className="text-[10px] text-[#555570] hover:text-[#8888A0] transition-colors"
+              title="Reset to default prompt"
+            >
+              ↺ Reset
+            </button>
+          </div>
           <textarea
             value={positivePrompt}
             onChange={(e) => setPositivePrompt(e.target.value)}
-            className="w-full h-20 bg-[#12121A] border border-[#1a1a2e] rounded-lg px-3 py-2 text-sm text-[#E8E8F0] placeholder:text-[#555570] focus:outline-none focus:border-[#7C3AED] resize-none"
-            placeholder="e.g., full body character, warrior, armor, sword..."
+            className="w-full h-24 bg-[#12121A] border border-[#1a1a2e] rounded-lg px-3 py-2 text-xs text-[#E8E8F0] placeholder:text-[#555570] focus:outline-none focus:border-[#7C3AED] resize-none font-mono"
+            placeholder="Add your character description here... (default quality tags are pre-filled)"
           />
+          <p className="text-[10px] text-[#555570]">Add character details after the base prompt (e.g., "warrior, blue armor, sword")</p>
         </div>
 
         {/* Negative Prompt */}
@@ -228,9 +260,10 @@ export function GenerationPanel() {
           <textarea
             value={negativePrompt}
             onChange={(e) => setNegativePrompt(e.target.value)}
-            className="w-full h-16 bg-[#12121A] border border-[#1a1a2e] rounded-lg px-3 py-2 text-sm text-[#E8E8F0] placeholder:text-[#555570] focus:outline-none focus:border-[#7C3AED] resize-none"
-            placeholder="e.g., blurry, low quality..."
+            className="w-full h-16 bg-[#12121A] border border-[#1a1a2e] rounded-lg px-3 py-2 text-xs text-[#E8E8F0] placeholder:text-[#555570] focus:outline-none focus:border-[#7C3AED] resize-none font-mono"
+            placeholder="Add things to exclude..."
           />
+          <p className="text-[10px] text-[#555570]">Add things to exclude from generation</p>
         </div>
 
         {/* Resolution */}
@@ -374,11 +407,12 @@ export function GenerationPanel() {
             </div>
             <input
               type="range"
-              min="1" max="10"
+              min="1" max="4"
               value={batchCount}
               onChange={(e) => setBatchCount(Number(e.target.value))}
               className="w-full accent-purple-600"
             />
+            <p className="text-[10px] text-[#555570]">Generates {batchCount} separate images with different seeds</p>
           </div>
         </div>
 
@@ -432,8 +466,8 @@ export function GenerationPanel() {
                   onChange={(e) => setHiresFix({ upscaleModel: e.target.value })}
                   className="w-full bg-[#12121A] border border-[#1a1a2e] rounded-lg px-3 py-2 text-sm text-[#E8E8F0] focus:outline-none focus:border-[#7C3AED]"
                 >
+                  <option value="4x_foolhardy_Remacri.pth">4x-Remacri (Recommended)</option>
                   <option value="4x-UltraSharp.pth">4x-UltraSharp</option>
-                  <option value="Remacri.pth">Remacri</option>
                   <option value="4x_NMKD-Superscale-SP_178000_G.pth">4x-NMKD</option>
                   <option value="RealESRGAN_x4plus.pth">RealESRGAN x4</option>
                   <option value="RealESRGAN_x4plus_anime_6B.pth">RealESRGAN Anime</option>

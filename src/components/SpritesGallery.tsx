@@ -191,6 +191,13 @@ export function SpritesGallery({ sprites, selectedAssetId, onSelectReference, on
                   <p className="text-xs text-[#E8E8F0] truncate">{sprite.name}</p>
                   <p className="text-[10px] text-[#555570]">Seed: {sprite.seed}</p>
                 </div>
+                {/* Hover tooltip - file type and resolution */}
+                <div className="absolute inset-0 bg-black/80 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                  <div className="text-center">
+                    <p className="text-[10px] text-[#8888A0] font-mono">PNG</p>
+                    <p className="text-xs text-white font-semibold">{sprite.width}×{sprite.height}</p>
+                  </div>
+                </div>
               </div>
             ))}
           </div>

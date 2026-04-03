@@ -5,12 +5,32 @@ import { removeGreenBackground } from "@/lib/image-processing";
 import { saveAsset, getAsset } from "@/services/database.service";
 import { toast } from "sonner";
 
+interface BatchResult {
+  id: string;
+  url: string;
+  seed: number;
+  thumbnail: Blob | null;
+}
+
 interface PreviewCanvasProps {
   selectedReference: SpriteItem | null;
   onClearReference: () => void;
+  batchResults?: BatchResult[];
+  selectedBatchIndex?: number;
+  onSelectBatchResult?: (index: number) => void;
+  onSaveSelected?: () => void;
+  onDiscardAll?: () => void;
 }
 
-export function PreviewCanvas({ selectedReference, onClearReference }: PreviewCanvasProps) {
+export function PreviewCanvas({ 
+  selectedReference, 
+  onClearReference,
+  batchResults = [],
+  selectedBatchIndex = -1,
+  onSelectBatchResult,
+  onSaveSelected,
+  onDiscardAll,
+}: PreviewCanvasProps) {
   const { previewImage, setPreviewImage, selectedAssetId } = useUIStore();
   const [isRemovingBg, setIsRemovingBg] = useState(false);
   const [bgRemoved, setBgRemoved] = useState(false);
@@ -105,20 +125,51 @@ export function PreviewCanvas({ selectedReference, onClearReference }: PreviewCa
         )}
       </div>
 
-      {/* Variations Strip */}
-      <div className="mt-2 px-2">
-        <p className="text-xs text-[#555570] mb-2">Variations</p>
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div
-              key={i}
-              className="w-16 h-16 rounded-lg flex-shrink-0 bg-[#12121A] border-2 border-dashed border-[#1a1a2e] flex items-center justify-center text-[#555570] text-xs"
-            >
-              {i}
+      {/* Batch Results / Variations Strip */}
+      {batchResults.length > 0 && (
+        <div className="mt-2 px-2">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-xs text-[#555570]">Variations ({batchResults.length})</p>
+            <div className="flex gap-2">
+              <button
+                onClick={onSaveSelected}
+                disabled={selectedBatchIndex < 0}
+                className="text-[10px] px-2 py-1 rounded bg-green-600/80 hover:bg-green-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                💾 Save Selected
+              </button>
+              <button
+                onClick={onDiscardAll}
+                className="text-[10px] px-2 py-1 rounded bg-red-600/80 hover:bg-red-600 text-white"
+              >
+                🗑️ Discard All
+              </button>
             </div>
-          ))}
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {batchResults.map((result, i) => (
+              <button
+                key={result.id}
+                onClick={() => onSelectBatchResult?.(i)}
+                className={`w-16 h-16 rounded-lg flex-shrink-0 overflow-hidden transition-all ${
+                  i === selectedBatchIndex
+                    ? "ring-2 ring-[#8B5CF6] ring-offset-2 ring-offset-[#0A0A0F]"
+                    : "ring-1 ring-[#1a1a2e] hover:ring-[#2a2a3e]"
+                }`}
+              >
+                <img
+                  src={result.url}
+                  alt={`Variation ${i + 1}`}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-[#555570] mt-1">
+            Seed: {batchResults[selectedBatchIndex]?.seed ?? '-'}
+          </p>
         </div>
-      </div>
+      )}
     </section>
   );
 }
